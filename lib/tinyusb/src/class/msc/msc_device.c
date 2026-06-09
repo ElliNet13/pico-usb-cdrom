@@ -685,6 +685,16 @@ static int32_t proc_builtin_scsi(uint8_t lun, uint8_t const scsi_cmd[16], uint8_
         .additional_length = sizeof(scsi_inquiry_resp_t) - 5,
       };
 
+      if (lun == 0) {
+         #ifdef CFG_TUD_MSC_LUN0_PDT
+         inquiry_rsp.peripheral_device_type = CFG_TUD_MSC_LUN0_PDT;
+         #endif
+      } else if (lun == 1) {
+         #ifdef CFG_TUD_MSC_LUN1_PDT
+         inquiry_rsp.peripheral_device_type = CFG_TUD_MSC_LUN1_PDT;
+         #endif
+      }
+
       // vendor_id, product_id, product_rev is space padded string
       memset(inquiry_rsp.vendor_id  , ' ', sizeof(inquiry_rsp.vendor_id));
       memset(inquiry_rsp.product_id , ' ', sizeof(inquiry_rsp.product_id));
