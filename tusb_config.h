@@ -29,7 +29,8 @@ extern "C" {
 // Размер буфера MSC
 #define CFG_TUD_MSC_EP_BUFSIZE 2048
 
-#define CFG_TUD_MSC_LUN0_PDT 0x05
+extern unsigned char pico_device_type(void);
+#define CFG_TUD_MSC_LUN0_PDT pico_device_type()
 
 // Выравнивание памяти
 #define CFG_TUSB_MEM_SECTION

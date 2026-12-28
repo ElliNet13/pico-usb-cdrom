@@ -1,6 +1,38 @@
 #include "pico/stdlib.h"
 #include "tusb.h"
 #include "status.h"
+#include "modes.h"
+#include "hardware/watchdog.h"
+#include "hardware/sync.h"
+#include "hardware/structs/ioqspi.h"
+#include "hardware/structs/sio.h"
+
+Mode mode;
+#define MODE_MAGIC 0x50444300u
+
+// Sample QSPI CS from SRAM with interrupts masked (single core only).
+// Based on Raspberry Pi pico-examples/picoboard/button, BSD-3-Clause.
+static bool __no_inline_not_in_flash_func(bootsel_pressed)(void) {
+  uint32_t flags = save_and_disable_interrupts();
+  volatile uint32_t *ctrl = &ioqspi_hw->io[1].ctrl;
+  uint32_t saved = *ctrl;
+  *ctrl = (saved & ~IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_BITS) |
+          (GPIO_OVERRIDE_LOW << IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_LSB);
+  for (volatile unsigned i=0; i<1000; i++) {}
+  bool low = !(sio_hw->gpio_hi_in & SIO_GPIO_HI_IN_QSPI_CSN_BITS);
+  *ctrl = saved;
+  restore_interrupts(flags);
+  return low;
+}
+
+static void switch_mode(Mode next) {
+  tud_disconnect();
+  sleep_ms(350);
+  watchdog_hw->scratch[0] = MODE_MAGIC + next;
+  watchdog_reboot(0, 0, 10);
+  while (true) tight_loop_contents();
+}
+
 #include "hardware/spi.h"
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +78,11 @@ static void probe_card(void) {
 }
 
 int main(void) {
+  unsigned selection = watchdog_hw->scratch[0] - MODE_MAGIC;
+  watchdog_hw->scratch[0] = 0;
+  mode = selection <= UPLOAD ? (Mode)selection : NORMAL;
+  Clicks clicks = {0};
+  uint64_t poll_at = 0;
   gpio_init(PICO_DEFAULT_LED_PIN);
   gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
   bool ready = mount_disc();
@@ -57,9 +94,9 @@ int main(void) {
   uint64_t next_update = 0, active_until = 0;
   while (true) {
     tud_task();
-    if (!tud_cdc_connected()) {
+    if (mode == NORMAL && !tud_cdc_connected()) {
       sent_status = false;
-    } else if (!sent_status && tud_cdc_write_available() >= 64) {
+    } else if (mode == NORMAL && !sent_status && tud_cdc_write_available() >= 64) {
       tud_cdc_write_str("PICO DVD ");
       tud_cdc_write_str(disc_state());
       tud_cdc_write_str(probe);
@@ -68,6 +105,27 @@ int main(void) {
       sent_status = true;
     }
     uint64_t now = time_us_64();
+    if (now >= poll_at) {
+      poll_at = now + 5000;
+      unsigned gesture = click_event(&clicks, now/1000, bootsel_pressed());
+      if (mode == UPLOAD) {
+        if (gesture && !ready) switch_mode(NORMAL);
+        if (gesture && ready && now > active_until + 2000000 && !take_read_activity()) finish_upload = true;
+        if (finish_upload) {
+          // Let TinyUSB send the eject command status before disconnecting.
+          uint64_t end = now + 150000;
+          while (time_us_64() < end) tud_task();
+          tud_disconnect();
+          display_message("SAVING");
+          const char *message = upload_finish();
+          display_message(message);
+          sleep_ms(!strcmp(message, "ISO SAVED") ? 1200 : 3500);
+          switch_mode(NORMAL);
+        }
+      } else if (gesture) {
+        switch_mode(gesture == 2 ? UPLOAD : mode == NORMAL ? COMPAT : NORMAL);
+      }
+    }
     if (!ready) gpio_put(PICO_DEFAULT_LED_PIN, (now / 250000) & 1);
     if (now >= next_update) {
       next_update = now + 100000;

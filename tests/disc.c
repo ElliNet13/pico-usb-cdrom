@@ -2,6 +2,12 @@
 #include <stdio.h>
 #include "../msc_disk.c"
 
+Mode mode;
+bool upload_begin(void) { return true; }
+bool upload_sync(void) { return true; }
+uint32_t upload_capacity(void) { return 8192; }
+int32_t upload_io(uint32_t l, uint32_t o, void *p, uint32_t n, bool w) { return n; }
+
 static FSIZE_t size;
 static bool short_read;
 static FRESULT failure;
@@ -56,5 +62,23 @@ int main(void) {
   tud_msc_start_stop_cb(0, 0, true, true);
   short_read = true;
   assert(tud_msc_read10_cb(0, 0, 0, data, 2048) < 0 && asc == 0x11);
-  puts("Disc callback tests passed");
+  mode = COMPAT;
+  assert(pico_device_type() == 5 && !tud_msc_is_writable_cb(0));
+  mode = UPLOAD;
+  assert(mount_disc() && pico_device_type() == 0);
+  tud_msc_capacity_cb(0, &n, &sector);
+  assert(n == 8192 && sector == 512 && tud_msc_is_writable_cb(0));
+  assert(tud_msc_write10_cb(0, 0, 0, data, 512) == 512);
+  tud_msc_start_stop_cb(0, 0, false, true);
+  assert(finish_upload && !tud_msc_is_writable_cb(0));
+  Clicks c = {0};
+  for (unsigned i=0; i<1000; i+=5) {
+    bool pressed = i>=100 && i<175;
+    assert(click_event(&c,i,pressed) == (i==600 ? 1 : 0));
+  }
+  for (unsigned i=1000; i<2000; i+=5) {
+    bool pressed = (i>=1100 && i<1180) || (i>=1320 && i<1410);
+    assert(click_event(&c,i,pressed) == (i==1435 ? 2 : 0));
+  }
+  puts("Disc, mode and click tests passed");
 }

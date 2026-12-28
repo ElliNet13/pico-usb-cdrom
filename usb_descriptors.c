@@ -1,5 +1,6 @@
 #include "tusb.h"
 #include "status.h"
+#include "modes.h"
 
 
 #define USB_PID 0x0121
@@ -35,7 +36,13 @@ tusb_desc_device_t const desc_device =
 
 uint8_t const* tud_descriptor_device_cb(void)
 {
-    return (uint8_t const*) &desc_device;
+    if (mode == NORMAL) return (uint8_t const*) &desc_device;
+    static tusb_desc_device_t single;
+    single = desc_device;
+    single.bDeviceClass = single.bDeviceSubClass = single.bDeviceProtocol = 0;
+    single.bcdUSB = 0x0110;
+    single.idProduct = mode == COMPAT ? 0x0122 : 0x0123;
+    return (uint8_t const*) &single;
 }
 
 //--------------------------------------------------------------------+
@@ -73,8 +80,12 @@ uint8_t const desc_configuration[] =
 
 uint8_t const* tud_descriptor_configuration_cb(uint8_t index)
 {
-    (void) index;
-    return desc_configuration;
+    static const uint8_t single[] = {
+        TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_MSC_DESC_LEN, 0, 100),
+        TUD_MSC_DESCRIPTOR(0, 0, 0x81, 0x02, 64)
+    };
+    if (index) return NULL;
+    return mode == NORMAL ? desc_configuration : single;
 }
 
 //--------------------------------------------------------------------+
@@ -97,6 +108,7 @@ uint16_t lang[] = {0x0304, 0x0409};
 
 USB_STR_DESC(manufacturer, "Home Ltd.");
 USB_STR_DESC(product, "USB DVD-ROM");
+USB_STR_DESC(drop_product, "Pico ISO Loader");
 USB_STR_DESC(serial, "12345678");
 
 const uint16_t* string_desc_arr[] =
@@ -110,6 +122,7 @@ const uint16_t* string_desc_arr[] =
 uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
     (void) langid;
+    if (index == 2 && mode == UPLOAD) return drop_product;
     // Include startup failures in the USB product string for headless diagnostics.
     if (index == 2 && !disc_sectors()) {
         static uint16_t desc[32];

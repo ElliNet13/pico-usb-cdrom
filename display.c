@@ -1,4 +1,5 @@
 #include "status.h"
+#include "modes.h"
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
 #include "pico/binary_info.h"
@@ -95,7 +96,7 @@ void display_init(void) {
   }
   for (int y = 0; y < 240; ++y) spi_write_blocking(spi0, row, sizeof row);
   gpio_put(CS, 1);
-  text(16, 18, 11, 2, MINT, "USB DVD-ROM");
+  text(16, 18, 22, 2, MINT, mode == UPLOAD ? "PICOISO" : mode == COMPAT ? "WIN98 DVD ONLY" : "USB DVD-ROM");
   text(16, 60, 8, 5, WHITE, "DISC.ISO");
   uint32_t sectors = disc_sectors();
   char size[24];
@@ -103,6 +104,7 @@ void display_init(void) {
   if (sectors >= 512)
     snprintf(size, sizeof size, "%lu MIB", (unsigned long)(sectors / 512));
   text(16, 111, 20, 2, GREY, sectors ? size : "NO MEDIA");
+  if (mode == UPLOAD) text(16, 111, 20, 2, GREY, "COPY ISO THEN EJECT");
   display_update(false, false);
   command(0x29, NULL, 0);
   gpio_put(BL, 1);
@@ -114,6 +116,7 @@ void display_update(bool connected, bool reading) {
   const char *state = disc_state();
   bool ready = strcmp(state, "READY") == 0;
   if (reading && ready) state = "READING";
+  if (mode == UPLOAD && reading) state = "WRITING";
   if (last != state) {
     text(16, 158, 15, 3, ready ? MINT : GOLD, state);
     last = state;
@@ -122,4 +125,9 @@ void display_update(bool connected, bool reading) {
     text(16, 208, 20, 2, GREY, connected ? "USB CONNECTED" : "WAITING FOR USB");
     usb = connected;
   }
+}
+
+void display_message(const char *message) {
+  text(16, 158, 15, 3, MINT, message);
+  text(16, 208, 20, 2, GREY, "KEEP POWER ON");
 }
