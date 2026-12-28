@@ -781,8 +781,8 @@ static void proc_read10_cmd(uint8_t rhport, mscd_interface_t* p_msc) {
     // negative means error -> endpoint is stalled & status in CSW set to failed
     TU_LOG_DRV("  tud_msc_read10_cb() return -1\r\n");
 
-    // set sense
-    set_sense_medium_not_present(p_cbw->lun);
+    // Preserve the application's specific read error.
+    if (!p_msc->sense_key) set_sense_medium_not_present(p_cbw->lun);
 
     fail_scsi_op(rhport, p_msc, MSC_CSW_STATUS_FAILED);
   } else if (nbytes == 0) {

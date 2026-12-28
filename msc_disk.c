@@ -1,30 +1,57 @@
 #include <string.h>
-
-#include "bootdisk.h"
 #include "tusb.h"
+#include "tf_card.h"
+#include "ff.h"
 
-#define DISK_BLOCK_SIZE 2048
-#define DISK_BLOCK_COUNT (sizeof(data) / 2048)
+#define DISK_BLOCK_SIZE 2048u
+_Static_assert(sizeof(FSIZE_t) >= 8, "Enable exFAT for DVD images");
+
+static FATFS fs;
+static FIL iso;
+static uint32_t blocks;
+static bool ejected;
+
+bool mount_disc(void) {
+  pico_fatfs_spi_config_t config = {
+    .spi_inst = spi1, .clk_slow = CLK_SLOW_DEFAULT, .clk_fast = 12500000,
+    .pin_miso = 8, .pin_cs = 9, .pin_sck = 10, .pin_mosi = 11, .pullup = true
+  };
+  if (!pico_fatfs_set_spi_config(&config) ||
+      f_mount(&fs, "", 1) != FR_OK ||
+      f_open(&iso, "disc.iso", FA_READ) != FR_OK) return false;
+
+  FSIZE_t size = f_size(&iso);
+  if (!size || size % DISK_BLOCK_SIZE || size / DISK_BLOCK_SIZE > UINT32_MAX) {
+    f_close(&iso);
+    return false;
+  }
+  blocks = size / DISK_BLOCK_SIZE;
+  return true;
+}
 
 bool tud_msc_test_unit_ready_cb(uint8_t lun) {
+  if (blocks && !ejected) return true;
+  tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, 0x3a, 0);
+  return false;
+}
+
+bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power, bool start, bool load_eject) {
   (void)lun;
+  (void)power;
+  if (load_eject) ejected = !start;
   return true;
 }
 
 void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8],
                         uint8_t product_id[16], uint8_t product_rev[4]) {
   (void)lun;
-
   memcpy(vendor_id, "PICO    ", 8);
-  memcpy(product_id, "USB CDROM      ", 16);
-  memcpy(product_rev, "1.0 ", 4);
+  memcpy(product_id, "USB DVD-ROM     ", 16);
+  memcpy(product_rev, "2.0 ", 4);
 }
 
-void tud_msc_capacity_cb(uint8_t lun, uint32_t* block_count,
-                         uint16_t* block_size) {
-  (void)lun;
-
-  *block_count = DISK_BLOCK_COUNT;
+void tud_msc_capacity_cb(uint8_t lun, uint32_t* block_count, uint16_t* block_size) {
+  *block_count = tud_msc_test_unit_ready_cb(lun) ? blocks : 0;
   *block_size = DISK_BLOCK_SIZE;
 }
 
@@ -35,11 +62,19 @@ bool tud_msc_is_writable_cb(uint8_t lun) {
 
 int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
                           void* buffer, uint32_t bufsize) {
-  (void)lun;
-  printf("lun=%u lba=%lu offset=%lu bufsize=%lu\n", lun, (unsigned long)lba,
-         (unsigned long)offset, (unsigned long)bufsize);
-  memcpy(buffer, data + lba * DISK_BLOCK_SIZE + offset, bufsize);
-  return bufsize;
+  if (!tud_msc_test_unit_ready_cb(lun)) return -1;
+  FSIZE_t pos = (FSIZE_t)lba * DISK_BLOCK_SIZE + offset;
+  if (pos > f_size(&iso) || bufsize > f_size(&iso) - pos) {
+    tud_msc_set_sense(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0);
+    return -1;
+  }
+  UINT read_count;
+  if ((f_tell(&iso) != pos && (f_lseek(&iso, pos) != FR_OK || f_tell(&iso) != pos)) ||
+      f_read(&iso, buffer, bufsize, &read_count) != FR_OK || read_count != bufsize) {
+    tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x11, 0);
+    return -1;
+  }
+  return (int32_t)read_count;
 }
 
 int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
@@ -48,16 +83,16 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
   (void)lba;
   (void)offset;
   (void)buffer;
+  (void)bufsize;
 
   return -1;
 }
 
 int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void* buffer,
                         uint16_t bufsize) {
-  (void)lun;
-  void const* response;
+  void const* response = NULL;
   int32_t resplen = 0;
-  printf("SCSI cmd = 0x%02X, len=%u\n", scsi_cmd[0], bufsize);
+  if (scsi_cmd[0] != 0x46 && scsi_cmd[0] != 0x4A && !tud_msc_test_unit_ready_cb(lun)) return -1;
 
   switch (scsi_cmd[0]) {
     case 0x43: {  // READ TOC
@@ -65,8 +100,6 @@ int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void* buffer,
           0x00, 0x12, 0x01, 0x01, 0x00, 0x14, 0x01, 0x00, 0x00, 0x00,
           0x00, 0x00, 0x00, 0x14, 0xAA, 0x00, 0x00, 0x00, 0x00, 0x00,
       };
-      // uint32_t blocks = iso_block_count();
-      uint32_t blocks = DISK_BLOCK_COUNT;
       toc[16] = (blocks >> 24) & 0xFF;
       toc[17] = (blocks >> 16) & 0xFF;
       toc[18] = (blocks >> 8) & 0xFF;
@@ -76,10 +109,11 @@ int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void* buffer,
       break;
     }
     case 0x46: {  // GET CONFIGURATION
-      static const uint8_t cfg[8] = {
+      static uint8_t cfg[8] = {
           0x00, 0x00, 0x00, 0x04,
-          0x00, 0x00, 0x00, 0x08,  // current profile: CD-ROM
+          0x00, 0x00, 0x00, 0x10,  // DVD-ROM
       };
+      cfg[7] = blocks && !ejected ? 0x10 : 0;
       response = cfg;
       resplen = sizeof(cfg);
       break;

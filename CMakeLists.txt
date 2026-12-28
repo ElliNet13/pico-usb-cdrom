@@ -13,7 +13,7 @@ if (EXISTS ${picoVscode})
 endif()
 # ====================================================================================
 
-set(PICO_BOARD pico_w)
+set(PICO_BOARD pico2 CACHE STRING "Target board")
 
 cmake_minimum_required(VERSION 3.13)
 
@@ -26,6 +26,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(PICO_TINYUSB_PATH "${CMAKE_CURRENT_LIST_DIR}/lib/tinyusb/")
 
 pico_sdk_init()
+add_subdirectory(lib/pico_fatfs)
 
 add_executable(pico_usb_cdrom
 	main.c
@@ -39,7 +40,8 @@ target_include_directories(pico_usb_cdrom PUBLIC
 target_link_libraries(pico_usb_cdrom
 	pico_stdlib
 	tinyusb_device
-	tinyusb_board
+	pico_fatfs
     )
 
+target_compile_definitions(pico_usb_cdrom PRIVATE PICO_STACK_SIZE=0x1000)
 pico_add_extra_outputs(pico_usb_cdrom)

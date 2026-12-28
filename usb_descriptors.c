@@ -1,5 +1,5 @@
 #include "tusb.h"
-#include "pico/unique_id.h"
+
 
 #define USB_PID 0x0121
 #define USB_VID 0x2209
@@ -92,7 +92,7 @@ uint16_t const* const name = (uint16_t*)&_##name
 uint16_t lang[] = {4, 0x03, 0x0409};
 
 USB_STR_DESC(manufacturer, "Home Ltd.");
-USB_STR_DESC(product, "USB CD-ROM");
+USB_STR_DESC(product, "USB DVD-ROM");
 USB_STR_DESC(serial, "12345678");
 
 const uint16_t* string_desc_arr[] =
@@ -106,5 +106,5 @@ const uint16_t* string_desc_arr[] =
 uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
     (void) langid;
-    return string_desc_arr[index];
+    return index < TU_ARRAY_SIZE(string_desc_arr) ? string_desc_arr[index] : NULL;
 }
