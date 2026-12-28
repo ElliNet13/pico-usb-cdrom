@@ -29,8 +29,11 @@ SPI1 is capped at 12.5 MHz. The ST7789V uses SPI0 in 320 by 240 landscape orient
 | RST | GP21 | 27 |
 
 The screen shows the expected filename, image size, USB state and read activity.
-CHECK SD CARD means the filesystem could not mount or SPI setup failed.
-CHECK DISC.ISO means the file could not be opened or has an invalid length.
+Startup retries failed mounts and I/O at 4 MHz and 400 kHz after 12.5 MHz.
+SD INIT FAIL means the card did not initialize. NO FAT VOLUME means FatFs
+could not recognize a supported filesystem. MOUNT ERR and OPEN ERR show
+the FatFs result code (1 indicates disk I/O failure). NO DISC.ISO means
+the file is missing. BAD ISO SIZE means the image length is invalid.
 READ ERROR indicates a failed or incomplete file read during use.
 
 ## First run
@@ -75,3 +78,26 @@ short reads, write protection and eject/load.
 gcc -std=c11 -Wall -Itests/mock -Ilib/pico_fatfs/fatfs -Ilib/pico_fatfs/fatfs/conf tests/disc.c -o disc-test
 ./disc-test
 ~~~
+
+## USB status and BOOTSEL
+
+The composite USB device exposes the DVD drive and a CDC serial port.
+On Windows, run these commands from PowerShell in the repository.
+
+~~~powershell
+.\pico-control.ps1
+.\pico-control.ps1 -Bootsel
+~~~
+
+The first command reads the status printed when DTR is asserted at 115200 baud.
+The second checks that the device identifies itself as PICO DVD and sets
+the port to 1200 baud, which invokes the Pico SDK USB boot callback.
+Eject any mounted media before rebooting. Any program that sets this port
+to 1200 baud can also trigger BOOTSEL. The physical button still works if
+USB is unresponsive.
+
+After SD INIT FAIL, the firmware retries the SD handshake without reading
+or writing sectors and reports the SPI replies in hexadecimal. C0 and C8
+are CMD0 and CMD8. A41 is ACMD41, where 01 means idle and 00 means ready.
+OCR includes the CMD58 response followed by four register bytes. The voltage
+range bits indicate supported voltages, not measured supply voltage.

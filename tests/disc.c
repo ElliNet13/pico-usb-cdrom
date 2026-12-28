@@ -4,7 +4,11 @@
 
 static FSIZE_t size;
 static bool short_read;
-FRESULT f_mount(FATFS *fs, const TCHAR *path, BYTE opt) { return FR_OK; }
+static FRESULT failure;
+static int max_speed;
+FRESULT f_mount(FATFS *fs, const TCHAR *path, BYTE opt) {
+  return speed > max_speed ? failure : FR_OK;
+}
 FRESULT f_open(FIL *fp, const TCHAR *path, BYTE mode) {
   assert(mode == FA_READ && !strcmp(path, "disc.iso"));
   fp->obj.objsize = size;
@@ -23,11 +27,19 @@ int main(void) {
   uint8_t data[2048], cmd[16] = {0x46};
   uint32_t n;
   uint16_t sector;
+  failure = FR_NOT_READY;
+  assert(!mount_disc() && !strcmp(disc_state(), "SD INIT FAIL") && speed == 400000);
+  failure = FR_NO_FILESYSTEM;
+  assert(!mount_disc() && !strcmp(disc_state(), "NO FAT VOLUME"));
+  failure = FR_DISK_ERR;
+  assert(!mount_disc() && !strcmp(disc_state(), "MOUNT ERR 1"));
+  max_speed = 4000000;
   assert(!mount_disc() && !tud_msc_test_unit_ready_cb(0) && asc == 0x3a);
+  assert(!strcmp(disc_state(), "NO DISC.ISO"));
   size = 2049;
   assert(!mount_disc());
   size = (1ULL << 32) + 2048;
-  assert(mount_disc());
+  assert(mount_disc() && speed == 4000000);
   tud_msc_capacity_cb(0, &n, &sector);
   assert(n == 2097153 && sector == 2048);
   assert(tud_msc_scsi_cb(0, cmd, data, sizeof data) == 8 && data[7] == 0x10);

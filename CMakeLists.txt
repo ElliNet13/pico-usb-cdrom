@@ -32,6 +32,7 @@ add_executable(pico_usb_cdrom
 	main.c
     msc_disk.c
     display.c
+    ${PICO_SDK_PATH}/src/rp2_common/pico_stdio_usb/reset_interface.c
     usb_descriptors.c
 )
 
@@ -45,5 +46,11 @@ target_link_libraries(pico_usb_cdrom
 	pico_fatfs
     )
 
-target_compile_definitions(pico_usb_cdrom PRIVATE PICO_STACK_SIZE=0x1000)
+target_compile_definitions(pico_usb_cdrom PRIVATE
+    PICO_STACK_SIZE=0x1000
+    PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=1
+    PICO_STDIO_USB_RESET_MAGIC_BAUD_RATE=1200
+    PICO_STDIO_USB_RESET_BOOTSEL_INTERFACE_DISABLE_MASK=0
+    PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=0
+)
 pico_add_extra_outputs(pico_usb_cdrom)

@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdio.h>
 #include "tusb.h"
 #include "tf_card.h"
 #include "ff.h"
@@ -27,13 +28,36 @@ bool mount_disc(void) {
     .spi_inst = spi1, .clk_slow = CLK_SLOW_DEFAULT, .clk_fast = 12500000,
     .pin_miso = 8, .pin_cs = 9, .pin_sck = 10, .pin_mosi = 11, .pullup = true
   };
-  if (!pico_fatfs_set_spi_config(&config) ||
-      f_mount(&fs, "", 1) != FR_OK) return false;
-  state = "CHECK DISC.ISO";
-  if (f_open(&iso, "disc.iso", FA_READ) != FR_OK) return false;
+  static char error[24];
+  const unsigned speeds[] = {12500000, 4000000, 400000};
+  for (unsigned i = 0; i < 3; ++i) {
+    config.clk_fast = speeds[i];
+    if (!pico_fatfs_set_spi_config(&config)) {
+      state = "SPI PIN ERROR";
+      return false;
+    }
+    sleep_ms(i ? 250 : 150);
+    FRESULT result = f_mount(&fs, "", 1);
+    bool mounted = result == FR_OK;
+    if (mounted) result = f_open(&iso, "disc.iso", FA_READ);
+    if (result == FR_OK) break;
+    if (result == FR_NO_FILE || result == FR_NO_PATH) {
+      state = "NO DISC.ISO";
+      return false;
+    }
+    if (i < 2) continue;
+    if (result == FR_NOT_READY) state = "SD INIT FAIL";
+    else if (result == FR_NO_FILESYSTEM) state = "NO FAT VOLUME";
+    else {
+      snprintf(error, sizeof error, "%s ERR %u", mounted ? "OPEN" : "MOUNT", (unsigned)result);
+      state = error;
+    }
+    return false;
+  }
 
   FSIZE_t size = f_size(&iso);
   if (!size || size % DISK_BLOCK_SIZE || size / DISK_BLOCK_SIZE > UINT32_MAX) {
+    state = "BAD ISO SIZE";
     f_close(&iso);
     return false;
   }
