@@ -17,8 +17,21 @@ Disconnect power first. Use a microSD adapter with 3.3 V supply and logic.
 | MOSI / DI | GP11 | 15 |
 | 3V3 | 3V3 OUT | 36 |
 
-SPI1 is capped at 12.5 MHz. GP16 through GP19 are unused.
-No I2C display driver is enabled in this build.
+SPI1 is capped at 12.5 MHz. The ST7789V uses SPI0 in 320 by 240 landscape orientation.
+
+| LCD | Pico 2 | Physical pin |
+| --- | --- | --- |
+| DC | GP16 | 21 |
+| CS | GP17 | 22 |
+| CLK | GP18 | 24 |
+| DIN / MOSI | GP19 | 25 |
+| BL control | GP20 | 26 |
+| RST | GP21 | 27 |
+
+The screen shows the expected filename, image size, USB state and read activity.
+CHECK SD CARD means the filesystem could not mount or SPI setup failed.
+CHECK DISC.ISO means the file could not be opened or has an invalid length.
+READ ERROR indicates a failed or incomplete file read during use.
 
 ## First run
 

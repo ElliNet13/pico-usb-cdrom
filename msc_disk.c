@@ -2,6 +2,7 @@
 #include "tusb.h"
 #include "tf_card.h"
 #include "ff.h"
+#include "status.h"
 
 #define DISK_BLOCK_SIZE 2048u
 _Static_assert(sizeof(FSIZE_t) >= 8, "Enable exFAT for DVD images");
@@ -10,6 +11,16 @@ static FATFS fs;
 static FIL iso;
 static uint32_t blocks;
 static bool ejected;
+static bool activity;
+static const char *state = "CHECK SD CARD";
+
+uint32_t disc_sectors(void) { return blocks; }
+const char *disc_state(void) { return ejected && blocks ? "EJECTED" : state; }
+bool take_read_activity(void) {
+  bool result = activity;
+  activity = false;
+  return result;
+}
 
 bool mount_disc(void) {
   pico_fatfs_spi_config_t config = {
@@ -17,14 +28,16 @@ bool mount_disc(void) {
     .pin_miso = 8, .pin_cs = 9, .pin_sck = 10, .pin_mosi = 11, .pullup = true
   };
   if (!pico_fatfs_set_spi_config(&config) ||
-      f_mount(&fs, "", 1) != FR_OK ||
-      f_open(&iso, "disc.iso", FA_READ) != FR_OK) return false;
+      f_mount(&fs, "", 1) != FR_OK) return false;
+  state = "CHECK DISC.ISO";
+  if (f_open(&iso, "disc.iso", FA_READ) != FR_OK) return false;
 
   FSIZE_t size = f_size(&iso);
   if (!size || size % DISK_BLOCK_SIZE || size / DISK_BLOCK_SIZE > UINT32_MAX) {
     f_close(&iso);
     return false;
   }
+  state = "READY";
   blocks = size / DISK_BLOCK_SIZE;
   return true;
 }
@@ -71,9 +84,12 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
   UINT read_count;
   if ((f_tell(&iso) != pos && (f_lseek(&iso, pos) != FR_OK || f_tell(&iso) != pos)) ||
       f_read(&iso, buffer, bufsize, &read_count) != FR_OK || read_count != bufsize) {
+    state = "READ ERROR";
     tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x11, 0);
     return -1;
   }
+  activity = true;
+  state = "READY";
   return (int32_t)read_count;
 }
 

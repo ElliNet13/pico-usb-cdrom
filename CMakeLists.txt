@@ -31,6 +31,7 @@ add_subdirectory(lib/pico_fatfs)
 add_executable(pico_usb_cdrom
 	main.c
     msc_disk.c
+    display.c
     usb_descriptors.c
 )
 
@@ -40,6 +41,7 @@ target_include_directories(pico_usb_cdrom PUBLIC
 target_link_libraries(pico_usb_cdrom
 	pico_stdlib
 	tinyusb_device
+    hardware_spi
 	pico_fatfs
     )
 
